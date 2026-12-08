@@ -1,13 +1,12 @@
 (() => {
 const $ = id => document.getElementById(id);
 const state = { matches: [], filter: "all", analyses: new Map(), loading: new Set() };
-const api = (window.SCANNER_API_URL || "").replace(/\/+$/, "");
+const api = (window.SCANNER_API_URL || "").replace(/\\/+$/, "");
 const now = new Date();
 $("matchDate").value = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 function europe(m) {
-  const n = (m.league?.name || "").trim();
-  return /^UEFA (Champions League|Europa League|Europa Conference League|Conference League|Super Cup)( Women)?$/i.test(n);
+  return /^UEFA (Champions League|Europa League|Europa Conference League|Conference League|Super Cup)( Women)?$/i.test((m.league?.name || "").trim());
 }
 function notice(msg) { $("notice").textContent = msg; }
 function timeTR(value) {
@@ -29,6 +28,7 @@ function render() {
     empty.append(h, p); root.append(empty); return;
   }
   for (const m of list) {
+    const id = String(m.fixture?.id);
     const card = document.createElement("article"); card.className = "match-card";
     const home = document.createElement("strong"); home.textContent = m.teams?.home?.name || "Ev sahibi";
     const away = document.createElement("strong"); away.textContent = m.teams?.away?.name || "Deplasman";
@@ -36,10 +36,11 @@ function render() {
     const meta = document.createElement("small"); meta.textContent = [m.league?.name, m.league?.country, m.fixture?.status?.short].filter(Boolean).join(" · ");
     const actions = document.createElement("div"); actions.className = "match-actions";
     const analyze = document.createElement("button"); analyze.className = "analyze-btn";
-    analyze.dataset.fixture = m.fixture?.id; analyze.textContent = state.loading.has(String(m.fixture?.id)) ? "Analiz ediliyor…" : state.analyses.has(String(m.fixture?.id)) ? "Analizi göster / yenile" : "Takım formunu analiz et";
-    analyze.disabled = state.loading.has(String(m.fixture?.id));
+    analyze.dataset.fixture = id;
+    analyze.textContent = state.loading.has(id) ? "Analiz ediliyor…" : state.analyses.has(id) ? "Analizi göster / yenile" : "Takım formunu analiz et";
+    analyze.disabled = state.loading.has(id);
     actions.append(analyze); card.append(home, middle, away, meta, actions);
-    if (state.analyses.has(String(m.fixture?.id))) card.append(makeAnalysis(state.analyses.get(String(m.fixture?.id))));
+    if (state.analyses.has(id)) card.append(makeAnalysis(state.analyses.get(id)));
     root.append(card);
   }
 }
@@ -48,9 +49,12 @@ function makeAnalysis(data) {
   if (!data?.ok) { box.textContent = data?.error || "Analiz alınamadı."; return box; }
   const title = document.createElement("strong"); title.textContent = "Son 10 tamamlanmış maç – takım formu";
   const grid = document.createElement("div"); grid.className = "analysis-grid";
-  for (const [label, item] of [["Ev sahibi", data.home], ["Deplasman", data.away]]) {
+  for (const [label, item, teamName] of [
+    ["Ev sahibi", data.home, data.fixture.home],
+    ["Deplasman", data.away, data.fixture.away]
+  ]) {
     const panel = document.createElement("div"); panel.className = "analysis-team";
-    const h = document.createElement("b"); h.textContent = label + ": " + (label === "Ev sahibi" ? data.fixture.home : data.fixture.away);
+    const h = document.createElement("b"); h.textContent = label + ": " + teamName;
     const p = document.createElement("p");
     p.textContent = "Form: " + (item.form || "Veri yok") + " · " + item.played + " maç\n" +
       "G-B-M: " + item.wins + "-" + item.draws + "-" + item.losses + " · Puan: " + item.points + "\n" +
@@ -59,16 +63,46 @@ function makeAnalysis(data) {
       "KG Var: %" + item.bttsRate + " · 2.5 Üst: %" + item.over25Rate;
     panel.append(h, p); grid.append(panel);
   }
-  const note = document.createElement("small"); note.textContent = data.note || "İstatistiksel özet; kesin tahmin değildir.";
-  box.append(title, grid, note); return box;
+  box.append(title, grid);
+
+  const marketTitle = document.createElement("h4");
+  marketTitle.textContent = "Market olasılıkları";
+  box.append(marketTitle);
+  const markets = document.createElement("div");
+  markets.className = "market-results";
+  for (const item of (data.markets || [])) {
+    const row = document.createElement("div");
+    row.className = "market-result";
+    const heading = document.createElement("b");
+    heading.textContent = item.name;
+    row.append(heading);
+    if (!item.available) {
+      const reason = document.createElement("small");
+      reason.textContent = item.reason || "Veri yok; tahmin üretilmedi.";
+      row.append(reason);
+    } else {
+      for (const option of item.options) {
+        const line = document.createElement("p");
+        line.textContent = option.label + ": %" + option.probability + " · Risk: " + option.risk;
+        row.append(line);
+      }
+    }
+    markets.append(row);
+  }
+  box.append(markets);
+  const note = document.createElement("small"); note.textContent = data.note || "İstatistiksel tahminler kesin sonuç garantisi vermez.";
+  box.append(note);
+  return box;
 }
 async function analyze(fixtureId) {
   const id = String(fixtureId);
   if (!api || !id || state.loading.has(id)) return;
+  const match = state.matches.find(m => String(m.fixture?.id) === id);
+  if (!match?.teams?.home?.id || !match?.teams?.away?.id) {
+    state.analyses.set(id, { ok: false, error: "Maçın takım kimlikleri bulunamadı." }); render(); return;
+  }
   state.loading.add(id); render();
   try {
-    const match = state.matches.find(m => String(m.fixture?.id) === id);
-    if (!match?.teams?.home?.id || !match?.teams?.away?.id) throw new Error("Maçın takım kimlikleri bulunamadı.");
     const params = new URLSearchParams({
       fixture: id,
       home: String(match.teams.home.id),
@@ -90,11 +124,7 @@ async function load() {
   try {
     const r = await fetch(api + "/fixtures?date=" + encodeURIComponent($("matchDate").value));
     const data = await r.json();
-    if (!r.ok || !data.ok) {
-      const err = new Error(data.error || "HTTP " + r.status);
-      err.status = r.status;
-      throw err;
-    }
+    if (!r.ok || !data.ok) throw new Error(data.error || "HTTP " + r.status);
     state.matches = Array.isArray(data.response) ? data.response : [];
     state.analyses.clear();
     $("matchCount").textContent = state.matches.length;
@@ -106,12 +136,8 @@ async function load() {
     render();
   } catch (e) {
     notice("Veri alınamadı: " + e.message);
-    $("connection-label").textContent =
-      e.status === 429 || /dakikalık istek sınırı|too many requests|rate limit/i.test(e.message)
-        ? "API istek limiti dolu"
-        : "API bağlantı hatası";
-  }
-  finally { b.disabled = false; b.textContent = "Maçları getir"; }
+    $("connection-label").textContent = /dakikalık istek|too many requests|rate limit/i.test(e.message) ? "API istek limiti dolu" : "API bağlantı hatası";
+  } finally { b.disabled = false; b.textContent = "Maçları getir"; }
 }
 $("matches").addEventListener("click", e => {
   const button = e.target.closest(".analyze-btn");
