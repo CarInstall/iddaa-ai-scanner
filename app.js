@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const state={matches:[],filter:"all"};
 const api=(window.SCANNER_API_URL||"").replace(/\/+$/,"");
 const now=new Date();$("matchDate").value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-function europe(m){const n=(m.league?.name||"").toLowerCase();return /champions league|europa league|conference league|uefa super cup/.test(n);}
+function europe(m){const n=(m.league?.name||"").trim().toLowerCase();return /^uefa (champions league|europa league|conference league|super cup)( women)?$/.test(n);}
 function notice(msg){$("notice").textContent=msg;}
 function render(){
  const q=$("searchInput").value.trim().toLocaleLowerCase("tr");
