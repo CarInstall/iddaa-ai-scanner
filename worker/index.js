@@ -102,7 +102,7 @@ export default {
         const awayId = url.searchParams.get("away");
         const homeName = url.searchParams.get("homeName") || "Ev sahibi";
         const awayName = url.searchParams.get("awayName") || "Deplasman";
-        if (!homeId || !awayId || !/^\\d+$/.test(homeId) || !/^\\d+$/.test(awayId)) {
+        if (!homeId || !awayId || !/^\d+$/.test(homeId) || !/^\d+$/.test(awayId)) {
           return out({ ok: false, error: "home ve away takım ID bilgileri gerekli" }, 400, cors);
         }
         const [homeRecent, awayRecent] = await Promise.all([
