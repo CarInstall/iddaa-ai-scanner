@@ -1,17 +1,12 @@
 const API = "https://v3.football.api-sports.io";
-const EUROPE = [
-  "UEFA Champions League",
-  "UEFA Europa League",
-  "UEFA Europa Conference League",
-  "UEFA Super Cup"
-];
-
+const EUROPE_RE = /^uefa (champions league|europa league|europa conference league|conference league|super cup)( women)?$/i;
 const FIXTURES_TTL = 300;
 const STATUS_TTL = 60;
+const ANALYSIS_TTL = 21600;
 const ERROR_TTL = 60;
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") || "*";
     const cors = {
@@ -20,149 +15,169 @@ export default {
       "Access-Control-Allow-Headers": "Content-Type",
       "Vary": "Origin"
     };
-
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     if (request.method !== "GET") return out({ ok: false, error: "Method not allowed" }, 405, cors);
-
     if (url.pathname === "/" || url.pathname === "/health") {
-      return out({
-        ok: true,
-        service: "iddaa-ai-scanner-api",
-        apiKeyConfigured: Boolean(env.API_FOOTBALL_KEY)
-      }, 200, cors);
+      return out({ ok: true, service: "iddaa-ai-scanner-api", apiKeyConfigured: Boolean(env.API_FOOTBALL_KEY) }, 200, cors);
     }
+    const route = url.pathname;
+    if (!["/status", "/fixtures", "/analysis"].includes(route)) return out({ ok: false, error: "Not found" }, 404, cors);
+    if (!env.API_FOOTBALL_KEY) return out({ ok: false, error: "API_FOOTBALL_KEY secret is not configured" }, 503, cors);
 
-    if (url.pathname !== "/status" && url.pathname !== "/fixtures") {
-      return out({ ok: false, error: "Not found" }, 404, cors);
-    }
-
-    if (!env.API_FOOTBALL_KEY) {
-      return out({ ok: false, error: "API_FOOTBALL_KEY secret is not configured" }, 503, cors);
-    }
-
-    const isStatus = url.pathname === "/status";
+    const isStatus = route === "/status";
     const date = url.searchParams.get("date");
-
-    if (!isStatus && (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+    const fixtureId = url.searchParams.get("fixture");
+    if (route === "/fixtures" && (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
       return out({ ok: false, error: "date parameter must be YYYY-MM-DD" }, 400, cors);
+    }
+    if (route === "/analysis" && (!fixtureId || !/^\d+$/.test(fixtureId))) {
+      return out({ ok: false, error: "fixture parameter must be a numeric fixture ID" }, 400, cors);
     }
 
     const cacheUrl = isStatus
       ? "https://iddaa-ai-scanner-cache.local/status"
-      : "https://iddaa-ai-scanner-cache.local/fixtures?date=" + encodeURIComponent(date);
+      : route === "/fixtures"
+        ? "https://iddaa-ai-scanner-cache.local/fixtures?date=" + encodeURIComponent(date)
+        : "https://iddaa-ai-scanner-cache.local/analysis?fixture=" + encodeURIComponent(fixtureId);
     const cacheKey = new Request(cacheUrl);
     const cache = caches.default;
-
-    // Return cached data before contacting API-Football.
     const cached = await cache.match(cacheKey);
     if (cached) {
       const data = await cached.json();
       return out({ ...data, cached: true }, data.responseStatus || 200, cors);
     }
 
-    try {
-      const path = isStatus ? "/status" : "/fixtures?date=" + encodeURIComponent(date);
-      const upstream = await fetch(API + path, {
-        method: "GET",
+    const providerFetch = async (path) => {
+      const response = await fetch(API + path, {
         headers: { "x-apisports-key": env.API_FOOTBALL_KEY }
       });
-      const body = await upstream.json();
-      const hasErrors = body.errors && Object.keys(body.errors).length > 0;
-
-      if (hasErrors || !upstream.ok) {
-        const rateLimited = Boolean(body.errors?.rateLimit) ||
-          upstream.status === 429 ||
+      const body = await response.json();
+      const errors = body.errors && Object.keys(body.errors).length > 0;
+      if (!response.ok || errors) {
+        const rateLimited = response.status === 429 ||
+          Boolean(body.errors?.rateLimit) ||
           /too many requests|rate limit/i.test(JSON.stringify(body.errors || {}));
-
-        const errorData = {
-          ok: false,
-          date: isStatus ? undefined : date,
-          error: rateLimited
-            ? "API-Football dakikalık istek sınırı dolu. Bekleyin; aynı isteği tekrar tekrar göndermeyin."
-            : "API-Football veri sağlayıcısı hata döndürdü.",
-          providerStatus: upstream.status,
-          responseStatus: rateLimited ? 429 : 502,
-          errors: body.errors || {},
-          retryAfterSeconds: rateLimited ? 60 : null
-        };
-
-        // Cache errors too, so refreshing the page cannot repeatedly hit the provider.
-        await storeCache(cache, cacheKey, errorData, ERROR_TTL);
-        return out(errorData, rateLimited ? 429 : 502, {
-          ...cors,
-          ...(rateLimited ? { "Retry-After": "60" } : {})
-        });
+        const error = new Error(rateLimited
+          ? "API-Football dakikalık istek sınırı dolu. Bir dakika bekleyin."
+          : "API-Football veri sağlayıcısı hata döndürdü.");
+        error.status = rateLimited ? 429 : 502;
+        error.details = body.errors || {};
+        throw error;
       }
+      return body;
+    };
 
+    try {
       let result;
       if (isStatus) {
+        const body = await providerFetch("/status");
         const account = body.response?.account || {};
         const subscription = body.response?.subscription || {};
         const requests = body.response?.requests || {};
         result = {
           ok: true,
           account: { name: account.firstname || null },
-          subscription: {
-            plan: subscription.plan || null,
-            active: subscription.active ?? null,
-            end: subscription.end || null
-          },
+          subscription: { plan: subscription.plan || null, active: subscription.active ?? null, end: subscription.end || null },
           requests: {
             current: requests.current ?? null,
             dailyLimit: requests.limit_day ?? null,
-            remaining: requests.limit_day != null && requests.current != null
-              ? Math.max(0, requests.limit_day - requests.current)
-              : null
+            remaining: requests.limit_day != null && requests.current != null ? Math.max(0, requests.limit_day - requests.current) : null
           },
           provider: "API-Football"
         };
         await storeCache(cache, cacheKey, result, STATUS_TTL);
-      } else {
+      } else if (route === "/fixtures") {
+        const body = await providerFetch("/fixtures?date=" + encodeURIComponent(date));
         const matches = Array.isArray(body.response) ? body.response : [];
         result = {
-          ok: true,
-          date,
-          results: Number(body.results ?? matches.length),
-          response: matches,
-          categories: {
-            europe: EUROPE,
-            detectedEuropeCount: matches.filter(m => EUROPE.includes(m.league?.name)).length
-          },
+          ok: true, date, results: Number(body.results ?? matches.length), response: matches,
+          categories: { detectedEuropeCount: matches.filter(m => EUROPE_RE.test(m.league?.name || "")).length },
           provider: "API-Football"
         };
         await storeCache(cache, cacheKey, result, FIXTURES_TTL);
+      } else {
+        const fixtureBody = await providerFetch("/fixtures?id=" + encodeURIComponent(fixtureId));
+        const fixture = fixtureBody.response?.[0];
+        if (!fixture) return out({ ok: false, error: "Fixture not found" }, 404, cors);
+        const homeId = fixture.teams?.home?.id;
+        const awayId = fixture.teams?.away?.id;
+        if (!homeId || !awayId) return out({ ok: false, error: "Fixture team IDs are missing" }, 502, cors);
+        // Two provider calls per requested match analysis; result is cached for six hours.
+        const [homeBody, awayBody] = await Promise.all([
+          providerFetch("/fixtures?team=" + homeId + "&last=10"),
+          providerFetch("/fixtures?team=" + awayId + "&last=10")
+        ]);
+        const homeRecent = finished(homeBody.response || []);
+        const awayRecent = finished(awayBody.response || []);
+        result = {
+          ok: true,
+          fixture: {
+            id: fixture.fixture.id, date: fixture.fixture.date, status: fixture.fixture.status?.short,
+            league: fixture.league?.name, season: fixture.league?.season,
+            home: fixture.teams.home.name, away: fixture.teams.away.name
+          },
+          sampleSize: { home: homeRecent.length, away: awayRecent.length },
+          home: summarize(homeRecent, homeId),
+          away: summarize(awayRecent, awayId),
+          note: "Son 10 tamamlanmış maçın erişilebilen verilerinden hesaplandı. Bu istatistikler tek başına bahis önerisi değildir.",
+          provider: "API-Football"
+        };
+        await storeCache(cache, cacheKey, result, ANALYSIS_TTL);
       }
-
       return out(result, 200, cors);
     } catch (error) {
+      const status = error.status || 502;
       const failure = {
         ok: false,
-        error: "Unable to contact football data provider",
-        message: error?.message || "Unknown error"
+        error: error.message || "Unable to contact football data provider",
+        providerErrors: error.details || {},
+        responseStatus: status
       };
       await storeCache(cache, cacheKey, failure, ERROR_TTL);
-      return out(failure, 502, cors);
+      return out(failure, status, { ...cors, ...(status === 429 ? { "Retry-After": "60" } : {}) });
     }
   }
 };
 
-async function storeCache(cache, key, data, ttl) {
-  const response = new Response(JSON.stringify(data), {
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "public, max-age=" + ttl
-    }
-  });
-  await cache.put(key, response);
+function finished(fixtures) {
+  return fixtures.filter(x => ["FT", "AET", "PEN"].includes(x.fixture?.status?.short))
+    .sort((a, b) => new Date(b.fixture.date) - new Date(a.fixture.date))
+    .slice(0, 10);
 }
-
+function summarize(fixtures, teamId) {
+  const rows = fixtures.map(x => {
+    const isHome = x.teams?.home?.id === teamId;
+    const scored = Number(isHome ? x.goals?.home : x.goals?.away);
+    const conceded = Number(isHome ? x.goals?.away : x.goals?.home);
+    const valid = Number.isFinite(scored) && Number.isFinite(conceded);
+    return { scored, conceded, valid, result: scored > conceded ? "W" : scored < conceded ? "L" : "D" };
+  }).filter(x => x.valid);
+  const count = rows.length;
+  const sum = key => rows.reduce((a, x) => a + x[key], 0);
+  const wins = rows.filter(x => x.result === "W").length;
+  const draws = rows.filter(x => x.result === "D").length;
+  const losses = rows.filter(x => x.result === "L").length;
+  const btts = rows.filter(x => x.scored > 0 && x.conceded > 0).length;
+  const over25 = rows.filter(x => x.scored + x.conceded > 2).length;
+  return {
+    played: count, form: rows.map(x => x.result).join(""),
+    wins, draws, losses, points: wins * 3 + draws,
+    goalsFor: sum("scored"), goalsAgainst: sum("conceded"),
+    avgGoalsFor: count ? round(sum("scored") / count) : null,
+    avgGoalsAgainst: count ? round(sum("conceded") / count) : null,
+    bttsCount: btts, bttsRate: count ? round(btts / count * 100) : null,
+    over25Count: over25, over25Rate: count ? round(over25 / count * 100) : null
+  };
+}
+function round(n) { return Math.round(n * 100) / 100; }
+async function storeCache(cache, key, data, ttl) {
+  await cache.put(key, new Response(JSON.stringify(data), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=" + ttl }
+  }));
+}
 function out(data, status, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      ...headers,
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store"
-    }
+    headers: { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
   });
 }
