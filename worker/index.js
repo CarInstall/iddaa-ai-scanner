@@ -57,7 +57,7 @@ export default {
     const cached = await cache.match(cacheKey);
     if (cached) {
       const data = await cached.json();
-      return out({ ...data, cached: true }, data.ok === false && data.providerStatus === 429 ? 429 : 200, cors);
+      return out({ ...data, cached: true }, data.responseStatus || 200, cors);
     }
 
     try {
@@ -81,12 +81,13 @@ export default {
             ? "API-Football dakikalık istek sınırı dolu. Bekleyin; aynı isteği tekrar tekrar göndermeyin."
             : "API-Football veri sağlayıcısı hata döndürdü.",
           providerStatus: upstream.status,
+          responseStatus: rateLimited ? 429 : 502,
           errors: body.errors || {},
           retryAfterSeconds: rateLimited ? 60 : null
         };
 
         // Cache errors too, so refreshing the page cannot repeatedly hit the provider.
-        await storeCache(ctx, cache, cacheKey, errorData, ERROR_TTL);
+        await storeCache(cache, cacheKey, errorData, ERROR_TTL);
         return out(errorData, rateLimited ? 429 : 502, {
           ...cors,
           ...(rateLimited ? { "Retry-After": "60" } : {})
@@ -115,7 +116,7 @@ export default {
           },
           provider: "API-Football"
         };
-        await storeCache(ctx, cache, cacheKey, result, STATUS_TTL);
+        await storeCache(cache, cacheKey, result, STATUS_TTL);
       } else {
         const matches = Array.isArray(body.response) ? body.response : [];
         result = {
@@ -129,7 +130,7 @@ export default {
           },
           provider: "API-Football"
         };
-        await storeCache(ctx, cache, cacheKey, result, FIXTURES_TTL);
+        await storeCache(cache, cacheKey, result, FIXTURES_TTL);
       }
 
       return out(result, 200, cors);
@@ -139,20 +140,20 @@ export default {
         error: "Unable to contact football data provider",
         message: error?.message || "Unknown error"
       };
-      await storeCache(ctx, cache, cacheKey, failure, ERROR_TTL);
+      await storeCache(cache, cacheKey, failure, ERROR_TTL);
       return out(failure, 502, cors);
     }
   }
 };
 
-async function storeCache(ctx, cache, key, data, ttl) {
+async function storeCache(cache, key, data, ttl) {
   const response = new Response(JSON.stringify(data), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "public, max-age=" + ttl
     }
   });
-  ctx.waitUntil(cache.put(key, response));
+  await cache.put(key, response);
 }
 
 function out(data, status, headers = {}) {
