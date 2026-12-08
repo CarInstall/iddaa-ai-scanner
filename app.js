@@ -67,7 +67,16 @@ async function analyze(fixtureId) {
   if (!api || !id || state.loading.has(id)) return;
   state.loading.add(id); render();
   try {
-    const response = await fetch(api + "/analysis?fixture=" + encodeURIComponent(id));
+    const match = state.matches.find(m => String(m.fixture?.id) === id);
+    if (!match?.teams?.home?.id || !match?.teams?.away?.id) throw new Error("Maçın takım kimlikleri bulunamadı.");
+    const params = new URLSearchParams({
+      fixture: id,
+      home: String(match.teams.home.id),
+      away: String(match.teams.away.id),
+      homeName: match.teams.home.name || "Ev sahibi",
+      awayName: match.teams.away.name || "Deplasman"
+    });
+    const response = await fetch(api + "/analysis?" + params.toString());
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || "HTTP " + response.status);
     state.analyses.set(id, data);
