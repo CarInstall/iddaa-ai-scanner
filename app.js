@@ -80,7 +80,12 @@ async function load() {
   const b = $("refreshBtn"); b.disabled = true; b.textContent = "Yükleniyor…"; notice("Gerçek fikstür verisi alınıyor…");
   try {
     const r = await fetch(api + "/fixtures?date=" + encodeURIComponent($("matchDate").value));
-    const data = await r.json(); if (!r.ok || !data.ok) throw new Error(data.error || "HTTP " + r.status);
+    const data = await r.json();
+    if (!r.ok || !data.ok) {
+      const err = new Error(data.error || "HTTP " + r.status);
+      err.status = r.status;
+      throw err;
+    }
     state.matches = Array.isArray(data.response) ? data.response : [];
     state.analyses.clear();
     $("matchCount").textContent = state.matches.length;
@@ -90,7 +95,13 @@ async function load() {
     $("connection-label").textContent = "Veri bağlantısı aktif";
     notice(state.matches.length ? "Gerçek fikstür alındı. Analiz için maç kartındaki düğmeyi kullanın." : "Kaynak bu tarih için maç döndürmedi.");
     render();
-  } catch (e) { notice("Veri alınamadı: " + e.message); $("connection-label").textContent = "Bağlantı hatası"; }
+  } catch (e) {
+    notice("Veri alınamadı: " + e.message);
+    $("connection-label").textContent =
+      e.status === 429 || /dakikalık istek sınırı|too many requests|rate limit/i.test(e.message)
+        ? "API istek limiti dolu"
+        : "API bağlantı hatası";
+  }
   finally { b.disabled = false; b.textContent = "Maçları getir"; }
 }
 $("matches").addEventListener("click", e => {
