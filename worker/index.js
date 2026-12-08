@@ -47,6 +47,12 @@ export default {
       return out({ ok: true, service: "iddaa-ai-scanner-api", apiKeyConfigured: Boolean(env.API_FOOTBALL_KEY) }, 200, cors);
     }
 
+    if (url.pathname === "/monitor") {
+      if (!env.SCANNER_STORE) return out({ ok: false, error: "Arka plan kayıt deposu yapılandırılmadı" }, 503, cors);
+      const store = env.SCANNER_STORE.get(env.SCANNER_STORE.idFromName("global"));
+      const response = await store.fetch("https://scanner-store/history");
+      return new Response(response.body, { status: response.status, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     const route = url.pathname;
     if (!["/fixtures", "/analysis", "/status"].includes(route)) {
       return out({ ok: false, error: "Not found" }, 404, cors);
@@ -360,4 +366,24 @@ function out(data, status = 200, headers = {}) {
       "Cache-Control": "no-store"
     }
   });
+}
+
+export class ScannerStore {
+  constructor(state, env) { this.state = state; this.env = env; }
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/save" && request.method === "POST") {
+      const item = await request.json();
+      const rows = (await this.state.storage.get("history")) || [];
+      rows.push({ type: item.type, source: item.source || null, date: item.date, at: item.at, count: item.count ?? null, page: item.page ?? null, error: item.error || null, data: Array.isArray(item.data) ? item.data : [] });
+      await this.state.storage.put("history", rows.slice(-100));
+      return Response.json({ ok: true, saved: true });
+    }
+    if (url.pathname === "/history") {
+      const rows = (await this.state.storage.get("history")) || [];
+      const records = rows.map(({ data, ...meta }) => meta).reverse();
+      return Response.json({ ok: true, backgroundMonitoring: true, records, latestFixtures: rows.filter(x => x.type === "fixtures").slice(-1)[0]?.at || null, latestOdds: rows.filter(x => x.type === "odds").slice(-1)[0]?.at || null });
+    }
+    return new Response("Not found", { status: 404 });
+  }
 }
