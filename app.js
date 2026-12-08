@@ -1,25 +1,108 @@
 (() => {
-const $=id=>document.getElementById(id);
-const state={matches:[],filter:"all"};
-const api=(window.SCANNER_API_URL||"").replace(/\/+$/,"");
-const now=new Date();$("matchDate").value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-function europe(m){const n=(m.league?.name||"").trim().toLowerCase();return /^uefa (champions league|europa league|conference league|super cup)( women)?$/.test(n);}
-function notice(msg){$("notice").textContent=msg;}
-function render(){
- const q=$("searchInput").value.trim().toLocaleLowerCase("tr");
- const list=state.matches.filter(m=>(state.filter==="all"||(state.filter==="europe"?europe(m):!europe(m)))&&[m.teams?.home?.name,m.teams?.away?.name,m.league?.name,m.league?.country].join(" ").toLocaleLowerCase("tr").includes(q));
- const root=$("matches");root.replaceChildren();
- if(!list.length){const empty=document.createElement("div");empty.className="empty";const h=document.createElement("h3");h.textContent=state.matches.length?"Bu filtrede maç bulunamadı":"Bu tarih için maç verisi bulunamadı";const p=document.createElement("p");p.textContent="Arama kelimesini veya kategori filtresini değiştirebilirsiniz.";empty.append(h,p);root.append(empty);return;}
- for(const m of list){const card=document.createElement("article");card.className="match-card";const home=document.createElement("strong");home.textContent=m.teams?.home?.name||"Ev sahibi";const away=document.createElement("strong");away.textContent=m.teams?.away?.name||"Deplasman";const middle=document.createElement("span");middle.className="versus";middle.textContent=m.fixture?.date?new Date(m.fixture.date).toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"}):"Saat bilgisi yok";const meta=document.createElement("small");meta.textContent=[m.league?.name,m.league?.country,m.fixture?.status?.short].filter(Boolean).join(" · ");card.append(home,middle,away,meta);root.append(card);}
+const $ = id => document.getElementById(id);
+const state = { matches: [], filter: "all", analyses: new Map(), loading: new Set() };
+const api = (window.SCANNER_API_URL || "").replace(/\/+$/, "");
+const now = new Date();
+$("matchDate").value = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+function europe(m) {
+  const n = (m.league?.name || "").trim();
+  return /^UEFA (Champions League|Europa League|Europa Conference League|Conference League|Super Cup)( Women)?$/i.test(n);
 }
-async function load(){
- if(!api){notice("API adresi henüz tanımlanmadı. Worker yayınlandıktan sonra config.js dosyasına adresi ekleyin.");$("connection-label").textContent="API yapılandırılmadı";return;}
- const b=$("refreshBtn");b.disabled=true;b.textContent="Yükleniyor…";notice("Gerçek fikstür verisi alınıyor…");
- try{const r=await fetch(api+"/fixtures?date="+encodeURIComponent($("matchDate").value));const data=await r.json();if(!r.ok)throw new Error(data.error||"HTTP "+r.status);state.matches=Array.isArray(data.response)?data.response:[];$("matchCount").textContent=state.matches.length;$("leagueCount").textContent=state.matches.filter(x=>!europe(x)).length;$("europeCount").textContent=state.matches.filter(europe).length;$("dataStatus").textContent=(data.results??state.matches.length)+" kayıt · API-Football";$("connection-label").textContent="Veri bağlantısı aktif";notice(state.matches.length?"Gerçek fikstür alındı. Tahmin modeli henüz etkin değil.":"Kaynak bu tarih için maç döndürmedi.");render();}
- catch(e){notice("Veri alınamadı: "+e.message);$("connection-label").textContent="Bağlantı hatası";}
- finally{b.disabled=false;b.textContent="Maçları getir";}
+function notice(msg) { $("notice").textContent = msg; }
+function timeTR(value) {
+  if (!value) return "Saat bilgisi yok";
+  return new Intl.DateTimeFormat("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
-$("refreshBtn").addEventListener("click",load);$("matchDate").addEventListener("change",load);$("searchInput").addEventListener("input",render);
-document.querySelectorAll(".filter").forEach(b=>b.addEventListener("click",()=>{document.querySelectorAll(".filter").forEach(x=>x.classList.toggle("active",x===b));state.filter=b.dataset.filter;render();}));
-if(api)load();
+function render() {
+  const q = $("searchInput").value.trim().toLocaleLowerCase("tr");
+  const list = state.matches.filter(m =>
+    (state.filter === "all" || (state.filter === "europe" ? europe(m) : !europe(m))) &&
+    [m.teams?.home?.name, m.teams?.away?.name, m.league?.name, m.league?.country].join(" ").toLocaleLowerCase("tr").includes(q)
+  );
+  const root = $("matches");
+  root.replaceChildren();
+  if (!list.length) {
+    const empty = document.createElement("div"); empty.className = "empty";
+    const h = document.createElement("h3"); h.textContent = state.matches.length ? "Bu filtrede maç bulunamadı" : "Bu tarih için maç verisi bulunamadı";
+    const p = document.createElement("p"); p.textContent = "Arama kelimesini veya kategori filtresini değiştirebilirsiniz.";
+    empty.append(h, p); root.append(empty); return;
+  }
+  for (const m of list) {
+    const card = document.createElement("article"); card.className = "match-card";
+    const home = document.createElement("strong"); home.textContent = m.teams?.home?.name || "Ev sahibi";
+    const away = document.createElement("strong"); away.textContent = m.teams?.away?.name || "Deplasman";
+    const middle = document.createElement("span"); middle.className = "versus"; middle.textContent = timeTR(m.fixture?.date);
+    const meta = document.createElement("small"); meta.textContent = [m.league?.name, m.league?.country, m.fixture?.status?.short].filter(Boolean).join(" · ");
+    const actions = document.createElement("div"); actions.className = "match-actions";
+    const analyze = document.createElement("button"); analyze.className = "analyze-btn";
+    analyze.dataset.fixture = m.fixture?.id; analyze.textContent = state.loading.has(String(m.fixture?.id)) ? "Analiz ediliyor…" : state.analyses.has(String(m.fixture?.id)) ? "Analizi göster / yenile" : "Takım formunu analiz et";
+    analyze.disabled = state.loading.has(String(m.fixture?.id));
+    actions.append(analyze); card.append(home, middle, away, meta, actions);
+    if (state.analyses.has(String(m.fixture?.id))) card.append(makeAnalysis(state.analyses.get(String(m.fixture?.id))));
+    root.append(card);
+  }
+}
+function makeAnalysis(data) {
+  const box = document.createElement("div"); box.className = "analysis-result";
+  if (!data?.ok) { box.textContent = data?.error || "Analiz alınamadı."; return box; }
+  const title = document.createElement("strong"); title.textContent = "Son 10 tamamlanmış maç – takım formu";
+  const grid = document.createElement("div"); grid.className = "analysis-grid";
+  for (const [label, item] of [["Ev sahibi", data.home], ["Deplasman", data.away]]) {
+    const panel = document.createElement("div"); panel.className = "analysis-team";
+    const h = document.createElement("b"); h.textContent = label + ": " + (label === "Ev sahibi" ? data.fixture.home : data.fixture.away);
+    const p = document.createElement("p");
+    p.textContent = "Form: " + (item.form || "Veri yok") + " · " + item.played + " maç\n" +
+      "G-B-M: " + item.wins + "-" + item.draws + "-" + item.losses + " · Puan: " + item.points + "\n" +
+      "Gol: " + item.goalsFor + " / Yenen: " + item.goalsAgainst + "\n" +
+      "Maç başı gol: " + item.avgGoalsFor + " · Yenen: " + item.avgGoalsAgainst + "\n" +
+      "KG Var: %" + item.bttsRate + " · 2.5 Üst: %" + item.over25Rate;
+    panel.append(h, p); grid.append(panel);
+  }
+  const note = document.createElement("small"); note.textContent = data.note || "İstatistiksel özet; kesin tahmin değildir.";
+  box.append(title, grid, note); return box;
+}
+async function analyze(fixtureId) {
+  const id = String(fixtureId);
+  if (!api || !id || state.loading.has(id)) return;
+  state.loading.add(id); render();
+  try {
+    const response = await fetch(api + "/analysis?fixture=" + encodeURIComponent(id));
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "HTTP " + response.status);
+    state.analyses.set(id, data);
+  } catch (e) {
+    state.analyses.set(id, { ok: false, error: "Analiz alınamadı: " + e.message });
+  } finally { state.loading.delete(id); render(); }
+}
+async function load() {
+  if (!api) { notice("API adresi yapılandırılmadı."); $("connection-label").textContent = "API yapılandırılmadı"; return; }
+  const b = $("refreshBtn"); b.disabled = true; b.textContent = "Yükleniyor…"; notice("Gerçek fikstür verisi alınıyor…");
+  try {
+    const r = await fetch(api + "/fixtures?date=" + encodeURIComponent($("matchDate").value));
+    const data = await r.json(); if (!r.ok || !data.ok) throw new Error(data.error || "HTTP " + r.status);
+    state.matches = Array.isArray(data.response) ? data.response : [];
+    state.analyses.clear();
+    $("matchCount").textContent = state.matches.length;
+    $("leagueCount").textContent = state.matches.filter(x => !europe(x)).length;
+    $("europeCount").textContent = state.matches.filter(europe).length;
+    $("dataStatus").textContent = (data.results ?? state.matches.length) + " kayıt · API-Football";
+    $("connection-label").textContent = "Veri bağlantısı aktif";
+    notice(state.matches.length ? "Gerçek fikstür alındı. Analiz için maç kartındaki düğmeyi kullanın." : "Kaynak bu tarih için maç döndürmedi.");
+    render();
+  } catch (e) { notice("Veri alınamadı: " + e.message); $("connection-label").textContent = "Bağlantı hatası"; }
+  finally { b.disabled = false; b.textContent = "Maçları getir"; }
+}
+$("matches").addEventListener("click", e => {
+  const button = e.target.closest(".analyze-btn");
+  if (button) analyze(button.dataset.fixture);
+});
+$("refreshBtn").addEventListener("click", load);
+$("matchDate").addEventListener("change", load);
+$("searchInput").addEventListener("input", render);
+document.querySelectorAll(".filter").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".filter").forEach(x => x.classList.toggle("active", x === b));
+  state.filter = b.dataset.filter; render();
+}));
+if (api) load();
 })();
