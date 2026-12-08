@@ -8,3 +8,11 @@
 .analysis-team p{white-space:pre-line;color:var(--muted);font-size:12px;line-height:1.7;margin:8px 0 0}
 .analysis-result>small{display:block;color:var(--muted);font-size:11px}
 @media(max-width:600px){.analysis-grid{grid-template-columns:1fr}.analyze-btn{width:100%}}
+
+
+.market-results { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin-top:12px; }
+.market-result { border:1px solid var(--border, #26364f); border-radius:10px; padding:12px; background:rgba(5,12,25,.24); }
+.market-result b { display:block; margin-bottom:6px; }
+.market-result p { margin:5px 0; font-size:13px; }
+.market-result small { color:var(--muted, #aab6c8); line-height:1.5; display:block; }
+.analysis-result h4 { margin:16px 0 8px; }
