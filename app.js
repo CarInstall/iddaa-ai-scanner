@@ -1,7 +1,7 @@
 (() => {
 const $ = id => document.getElementById(id);
 const state = { matches: [], filter: "all", analyses: new Map(), loading: new Set() };
-const api = (window.SCANNER_API_URL || "").replace(/\\/+$/, "");
+const api = (window.SCANNER_API_URL || "").replace(/\/+$/, "");
 const now = new Date();
 $("matchDate").value = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
