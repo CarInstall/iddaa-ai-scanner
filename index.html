@@ -1,36 +1,19 @@
 <!doctype html>
-<html lang="tr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1220">
-  <title>İddaa AI Scanner</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta name="description" content="Futbol maçları için veri temelli analiz ve tahmin performans takibi."><title>İddaa AI Scanner</title><link rel="stylesheet" href="./styles.css"><script src="./config.js"></script><script defer src="./app.js"></script></head>
 <body>
-  <header class="topbar">
-    <div><span class="brand-mark">IA</span><div><strong>İDDAA AI SCANNER</strong><small>Futbol analiz ve tahmin paneli</small></div></div>
-    <span class="status"><i></i> Analiz paneli hazır</span>
-  </header>
-  <main>
-    <section class="intro">
-      <div><p class="eyebrow">MAÇ MERKEZİ</p><h1>Günün maçlarını analiz et.</h1><p class="muted">Gerçek fikstür verisi geldiğinde maçları market bazında değerlendirin.</p></div>
-      <label class="date-label">Tarih <input id="matchDate" type="date"></label>
-    </section>
-    <section class="stats">
-      <article><small>Listelenen maç</small><strong id="matchCount">—</strong><span>Seçili tarih</span></article>
-      <article><small>Analiz edilen</small><strong>—</strong><span>Veri bağlantısı bekleniyor</span></article>
-      <article><small>Model başarı oranı</small><strong>—</strong><span>Sonuç verisi oluşunca hesaplanır</span></article>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><div><p class="eyebrow">FİKSTÜR</p><h2>Maç listesi</h2></div><button id="refreshBtn">Veriyi yenile</button></div>
-      <div class="notice" id="notice">Henüz veri sağlayıcısı API anahtarı tanımlanmadı. Gerçek maç veya tahmin gösterilmiyor.</div>
-      <div class="filters"><button class="filter active" data-filter="all">Tüm maçlar</button><button class="filter" data-filter="league">Ligler</button><button class="filter" data-filter="europe">Avrupa kupaları</button></div>
-      <div class="empty"><div class="ball">⚽</div><h3>Fikstür verisi bekleniyor</h3><p>Cloudflare Worker ve futbol veri kaynağı bağlandığında maçlar burada listelenecek.</p></div>
-    </section>
-    <section class="panel"><div class="panel-head"><div><p class="eyebrow">MODEL KAPSAMI</p><h2>Takip edilecek marketler</h2></div></div><div class="markets"><span>MS 1-X-2</span><span>2.5 Alt / Üst</span><span>KG Var / Yok</span><span>İlk yarı</span><span>Korner</span><span>1.5 Alt / Üst</span><span>6+ gol</span></div></section>
-    <p class="footnote">Tahminler olasılıksaldır; garanti kazanç veya bahis talimatı değildir. Veri eksikse model tahmin üretmez.</p>
-  </main>
-  <script src="app.js"></script>
-</body>
-</html>
+<header class="topbar"><div><span class="brand-mark">IA</span><div><strong>İDDAA AI SCANNER</strong><small>Futbol analiz ve tahmin paneli</small></div></div><span class="status" id="connection-label"><i></i> Veri bağlantısı bekleniyor</span></header>
+<main>
+<section class="intro"><div><p class="eyebrow">VERİ ODAKLI MAÇ ANALİZİ</p><h1>Bugünün maçları</h1><p class="muted">Gerçek veriye dayalı analiz. Veri yoksa tahmin üretilmez.</p></div><label class="date-label">Tarih<input id="matchDate" type="date"></label></section>
+<section class="stats">
+<article><small>Toplam maç</small><strong id="matchCount">—</strong><span id="dataStatus">Henüz veri alınmadı</span></article>
+<article><small>Lig maçları</small><strong id="leagueCount">—</strong><span>Ulusal ligler</span></article>
+<article><small>Avrupa kupaları</small><strong id="europeCount">—</strong><span>UEFA organizasyonları</span></article>
+</section>
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">FİKSTÜR</p><h2>Maç listesi</h2></div><button id="refreshBtn">Maçları getir</button></div>
+<div class="notice" id="notice">Veri servisi yapılandırılmadı. Önce Cloudflare Worker ve futbol veri API anahtarı kurulmalıdır.</div>
+<div class="filters"><button class="filter active" data-filter="all">Tüm maçlar</button><button class="filter" data-filter="league">Ligler</button><button class="filter" data-filter="europe">Avrupa</button></div>
+<input id="searchInput" type="search" placeholder="Takım veya lig ara…" aria-label="Maç ara">
+<div id="matches" class="match-list"><div class="empty"><div class="ball">⚽</div><h3>Fikstür verisi bekleniyor</h3><p>Bağlantı kurulduğunda seçilen tarihin maçları burada listelenecek.</p></div></div></section>
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">MODEL KAPSAMI</p><h2>Takip edilecek marketler</h2></div></div><div class="markets"><span>MS 1-X-2</span><span>2.5 Alt / Üst</span><span>KG Var / Yok</span><span>İlk yarı</span><span>Korner</span><span>1.5 Alt / Üst</span><span>6+ gol</span></div><div class="notice">Tahmin geçmişi ve başarı oranı, sonuç verileri ve doğrulanmış model bağlandıktan sonra gösterilecektir. Şimdilik örnek başarı yüzdesi üretilmez.</div></section>
+<p class="footnote">Tahminler olasılıksaldır; kesin sonuç garantisi vermez. Bu sürüm otomatik bahis yapmaz.</p>
+</main></body></html>
