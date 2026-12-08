@@ -137,8 +137,9 @@ export default {
 
     } catch (error) {
       // TypeScript editöründe Error nesnesinin özel alanları için güvenli tip.
-      const apiError = error as Error & { status?: number; details?: Record<string, unknown> };
-      const status = apiError.status || 502;
+      /** @type {any} */
+      const apiError = error;
+      const status = Number(apiError && apiError.status) || 502;
       const failure = {
         ok: false,
         error: apiError.message || "Veri sağlayıcısına ulaşılamadı.",
@@ -156,10 +157,7 @@ export default {
 };
 
 function providerError(message, status, details) {
-  const error = new Error(message);
-  error.status = status;
-  error.details = details;
-  return error;
+  return Object.assign(new Error(message), { status, details });
 }
 
 async function getTeamRecent(cache, teamId, providerFetch) {
