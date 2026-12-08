@@ -6,6 +6,30 @@ const ERROR_TTL = 15;
 const inFlight = new Map();
 
 export default {
+  async scheduled(controller, env, ctx) {
+    if (!env.API_FOOTBALL_KEY || !env.SCANNER_STORE) return;
+    const now = new Date(controller.scheduledTime || Date.now());
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+    const store = env.SCANNER_STORE.get(env.SCANNER_STORE.idFromName('global'));
+    const save = record => store.fetch('https://scanner-store/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) });
+    const headers = { 'x-apisports-key': env.API_FOOTBALL_KEY };
+    if (controller.cron === '0 5 * * *') {
+      try {
+        const r = await fetch(API + '/fixtures?date=' + date + '&timezone=Europe/Istanbul', { headers });
+        const body = await r.json();
+        if (!r.ok || (body.errors && Object.keys(body.errors).length)) throw new Error(JSON.stringify(body.errors || body));
+        await save({ type: 'fixtures', date, at: now.toISOString(), count: body.results || (body.response || []).length, data: body.response || [] });
+      } catch (e) { await save({ type: 'error', source: 'fixtures', date, at: now.toISOString(), error: String(e.message || e) }); }
+    }
+    if (controller.cron === '0 */3 * * *') {
+      try {
+        const r = await fetch(API + '/odds?date=' + date + '&page=1', { headers });
+        const body = await r.json();
+        if (!r.ok || (body.errors && Object.keys(body.errors).length)) throw new Error(JSON.stringify(body.errors || body));
+        await save({ type: 'odds', date, at: now.toISOString(), count: body.results || (body.response || []).length, page: 1, data: body.response || [] });
+      } catch (e) { await save({ type: 'error', source: 'odds', date, at: now.toISOString(), error: String(e.message || e) }); }
+    }
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") || "*";
