@@ -4,6 +4,7 @@ const FIXTURES_TTL = 300;
 const STATUS_TTL = 60;
 const ANALYSIS_TTL = 21600;
 const ERROR_TTL = 60;
+const TEAM_TTL = 86400;
 
 export default {
   async fetch(request, env) {
@@ -96,30 +97,25 @@ export default {
         };
         await storeCache(cache, cacheKey, result, FIXTURES_TTL);
       } else {
-        const fixtureBody = await providerFetch("/fixtures?id=" + encodeURIComponent(fixtureId));
-        const fixture = fixtureBody.response?.[0];
-        if (!fixture) return out({ ok: false, error: "Fixture not found" }, 404, cors);
-        const homeId = fixture.teams?.home?.id;
-        const awayId = fixture.teams?.away?.id;
-        if (!homeId || !awayId) return out({ ok: false, error: "Fixture team IDs are missing" }, 502, cors);
-        // Two provider calls per requested match analysis; result is cached for six hours.
-        const [homeBody, awayBody] = await Promise.all([
-          providerFetch("/fixtures?team=" + homeId + "&last=10"),
-          providerFetch("/fixtures?team=" + awayId + "&last=10")
+        // Takım kimlikleri fikstür cevabından gelir; analiz için ek fixture isteği yapılmaz.
+        const homeId = url.searchParams.get("home");
+        const awayId = url.searchParams.get("away");
+        const homeName = url.searchParams.get("homeName") || "Ev sahibi";
+        const awayName = url.searchParams.get("awayName") || "Deplasman";
+        if (!homeId || !awayId || !/^\\d+$/.test(homeId) || !/^\\d+$/.test(awayId)) {
+          return out({ ok: false, error: "home ve away takım ID bilgileri gerekli" }, 400, cors);
+        }
+        const [homeRecent, awayRecent] = await Promise.all([
+          getTeamRecent(cache, homeId, providerFetch),
+          getTeamRecent(cache, awayId, providerFetch)
         ]);
-        const homeRecent = finished(homeBody.response || []);
-        const awayRecent = finished(awayBody.response || []);
         result = {
           ok: true,
-          fixture: {
-            id: fixture.fixture.id, date: fixture.fixture.date, status: fixture.fixture.status?.short,
-            league: fixture.league?.name, season: fixture.league?.season,
-            home: fixture.teams.home.name, away: fixture.teams.away.name
-          },
+          fixture: { id: fixtureId, home: homeName, away: awayName },
           sampleSize: { home: homeRecent.length, away: awayRecent.length },
-          home: summarize(homeRecent, homeId),
-          away: summarize(awayRecent, awayId),
-          note: "Son 10 tamamlanmış maçın erişilebilen verilerinden hesaplandı. Bu istatistikler tek başına bahis önerisi değildir.",
+          home: summarize(homeRecent, Number(homeId)),
+          away: summarize(awayRecent, Number(awayId)),
+          note: "Takımların son 10 tamamlanmış maçı. Takım verileri 24 saat önbellekte tutulur; istatistiksel özet kesin bahis önerisi değildir.",
           provider: "API-Football"
         };
         await storeCache(cache, cacheKey, result, ANALYSIS_TTL);
@@ -139,7 +135,20 @@ export default {
   }
 };
 
-function finished(fixtures) {
+
+async function getTeamRecent(cache, teamId, providerFetch) {
+  const key = new Request("https://iddaa-ai-scanner-cache.local/team/" + teamId + "?last=10");
+  const hit = await cache.match(key);
+  if (hit) {
+    const data = await hit.json();
+    return data.fixtures || [];
+  }
+  const body = await providerFetch("/fixtures?team=" + encodeURIComponent(teamId) + "&last=10");
+  const fixtures = finished(body.response || []);
+  await storeCache(cache, key, { fixtures }, TEAM_TTL);
+  return fixtures;
+}
+\nfunction finished(fixtures) {
   return fixtures.filter(x => ["FT", "AET", "PEN"].includes(x.fixture?.status?.short))
     .sort((a, b) => new Date(b.fixture.date) - new Date(a.fixture.date))
     .slice(0, 10);
