@@ -1,3 +1,14 @@
 name = "iddaa-ai-scanner-api"
 main = "worker/index.js"
 compatibility_date = "2026-12-08"
+
+[triggers]
+crons = ["0 5 * * *", "0 */3 * * *"]
+
+[[durable_objects.bindings]]
+name = "SCANNER_STORE"
+class_name = "ScannerStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ScannerStore"]
