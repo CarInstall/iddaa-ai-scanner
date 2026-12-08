@@ -159,6 +159,10 @@ function summarize(fixtures, teamId) {
   const losses = rows.filter(x => x.result === "L").length;
   const btts = rows.filter(x => x.scored > 0 && x.conceded > 0).length;
   const over25 = rows.filter(x => x.scored + x.conceded > 2).length;
+  const last5 = rows.slice(0, 5);
+  const last5Wins = last5.filter(x => x.result === "W").length;
+  const last5Draws = last5.filter(x => x.result === "D").length;
+  const last5Losses = last5.filter(x => x.result === "L").length;
   return {
     played: count, form: rows.map(x => x.result).join(""),
     wins, draws, losses, points: wins * 3 + draws,
@@ -166,7 +170,12 @@ function summarize(fixtures, teamId) {
     avgGoalsFor: count ? round(sum("scored") / count) : null,
     avgGoalsAgainst: count ? round(sum("conceded") / count) : null,
     bttsCount: btts, bttsRate: count ? round(btts / count * 100) : null,
-    over25Count: over25, over25Rate: count ? round(over25 / count * 100) : null
+    over25Count: over25, over25Rate: count ? round(over25 / count * 100) : null,
+    last5: {
+      played: last5.length, form: last5.map(x => x.result).join(""),
+      wins: last5Wins, draws: last5Draws, losses: last5Losses,
+      points: last5Wins * 3 + last5Draws
+    }
   };
 }
 function round(n) { return Math.round(n * 100) / 100; }
