@@ -1,10 +1,9 @@
 const API = "https://v3.football.api-sports.io";
-const EUROPE_RE = /^uefa (champions league|europa league|europa conference league|conference league|super cup)( women)?$/i;
 const FIXTURES_TTL = 300;
-const STATUS_TTL = 60;
-const ANALYSIS_TTL = 21600;
-const ERROR_TTL = 60;
 const TEAM_TTL = 86400;
+const ANALYSIS_TTL = 21600;
+const ERROR_TTL = 15;
+const inFlight = new Map();
 
 export default {
   async fetch(request, env) {
@@ -16,186 +15,325 @@ export default {
       "Access-Control-Allow-Headers": "Content-Type",
       "Vary": "Origin"
     };
+
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     if (request.method !== "GET") return out({ ok: false, error: "Method not allowed" }, 405, cors);
+
     if (url.pathname === "/" || url.pathname === "/health") {
       return out({ ok: true, service: "iddaa-ai-scanner-api", apiKeyConfigured: Boolean(env.API_FOOTBALL_KEY) }, 200, cors);
     }
+
     const route = url.pathname;
-    if (!["/status", "/fixtures", "/analysis"].includes(route)) return out({ ok: false, error: "Not found" }, 404, cors);
-    if (!env.API_FOOTBALL_KEY) return out({ ok: false, error: "API_FOOTBALL_KEY secret is not configured" }, 503, cors);
+    if (!["/fixtures", "/analysis", "/status"].includes(route)) {
+      return out({ ok: false, error: "Not found" }, 404, cors);
+    }
+    if (!env.API_FOOTBALL_KEY) {
+      return out({ ok: false, error: "API_FOOTBALL_KEY secret is not configured" }, 503, cors);
+    }
 
-    const isStatus = route === "/status";
     const date = url.searchParams.get("date");
-    const fixtureId = url.searchParams.get("fixture");
-    if (route === "/fixtures" && (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
-      return out({ ok: false, error: "date parameter must be YYYY-MM-DD" }, 400, cors);
+    const fixture = url.searchParams.get("fixture");
+    const homeId = url.searchParams.get("home");
+    const awayId = url.searchParams.get("away");
+
+    if (route === "/fixtures" && (!date || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date))) {
+      return out({ ok: false, error: "date parametresi YYYY-MM-DD olmalı" }, 400, cors);
     }
-    if (route === "/analysis" && (!fixtureId || !/^\d+$/.test(fixtureId))) {
-      return out({ ok: false, error: "fixture parameter must be a numeric fixture ID" }, 400, cors);
+    if (route === "/analysis" &&
+        (!/^\\d+$/.test(fixture || "") || !/^\\d+$/.test(homeId || "") || !/^\\d+$/.test(awayId || ""))) {
+      return out({ ok: false, error: "fixture, home ve away sayısal ID bilgileri gerekli" }, 400, cors);
     }
 
-    const cacheUrl = isStatus
-      ? "https://iddaa-ai-scanner-cache.local/status"
-      : route === "/fixtures"
-        ? "https://iddaa-ai-scanner-cache.local/fixtures?date=" + encodeURIComponent(date)
-        : "https://iddaa-ai-scanner-cache.local/analysis?fixture=" + encodeURIComponent(fixtureId);
-    const cacheKey = new Request(cacheUrl);
     const cache = caches.default;
+    const cacheUrl = route === "/fixtures"
+      ? "https://iddaa-ai-cache.local/fixtures/" + date
+      : route === "/analysis"
+        ? "https://iddaa-ai-cache.local/analysis/" + fixture + "/" + homeId + "/" + awayId
+        : "https://iddaa-ai-cache.local/status";
+    const cacheKey = new Request(cacheUrl);
+
     const cached = await cache.match(cacheKey);
     if (cached) {
-      const data = await cached.json();
-      return out({ ...data, cached: true }, data.responseStatus || 200, cors);
+      const value = await cached.json();
+      return out({ ...value, cached: true }, value.responseStatus || 200, cors);
     }
 
-    const providerFetch = async (path) => {
+    const providerFetch = async path => {
       const response = await fetch(API + path, {
         headers: { "x-apisports-key": env.API_FOOTBALL_KEY }
       });
-      const body = await response.json();
-      const errors = body.errors && Object.keys(body.errors).length > 0;
+      let body;
+      try { body = await response.json(); }
+      catch { throw providerError("API-Football geçersiz yanıt döndürdü.", 502, {}); }
+
+      const errors = body.errors && Object.keys(body.errors).length;
       if (!response.ok || errors) {
-        const rateLimited = response.status === 429 ||
-          Boolean(body.errors?.rateLimit) ||
-          /too many requests|rate limit/i.test(JSON.stringify(body.errors || {}));
-        const error = new Error(rateLimited
-          ? "API-Football dakikalık istek sınırı dolu. Bir dakika bekleyin."
-          : "API-Football veri sağlayıcısı hata döndürdü.");
-        error.status = rateLimited ? 429 : 502;
-        error.details = body.errors || {};
-        throw error;
+        const details = body.errors || {};
+        const message = JSON.stringify(details);
+        const limited = response.status === 429 ||
+          /too many requests|rate.?limit|requests per minute/i.test(message);
+        throw providerError(
+          limited ? "API-Football dakikalık istek kotası dolu." : "API-Football isteği reddetti.",
+          limited ? 429 : 502,
+          details
+        );
       }
       return body;
     };
 
     try {
       let result;
-      if (isStatus) {
-        const body = await providerFetch("/status");
-        const account = body.response?.account || {};
-        const subscription = body.response?.subscription || {};
-        const requests = body.response?.requests || {};
-        result = {
-          ok: true,
-          account: { name: account.firstname || null },
-          subscription: { plan: subscription.plan || null, active: subscription.active ?? null, end: subscription.end || null },
-          requests: {
-            current: requests.current ?? null,
-            dailyLimit: requests.limit_day ?? null,
-            remaining: requests.limit_day != null && requests.current != null ? Math.max(0, requests.limit_day - requests.current) : null
-          },
-          provider: "API-Football"
-        };
-        await storeCache(cache, cacheKey, result, STATUS_TTL);
-      } else if (route === "/fixtures") {
+
+      if (route === "/fixtures") {
         const body = await providerFetch("/fixtures?date=" + encodeURIComponent(date));
         const matches = Array.isArray(body.response) ? body.response : [];
         result = {
-          ok: true, date, results: Number(body.results ?? matches.length), response: matches,
-          categories: { detectedEuropeCount: matches.filter(m => EUROPE_RE.test(m.league?.name || "")).length },
+          ok: true,
+          date,
+          results: Number(body.results ?? matches.length),
+          response: matches,
           provider: "API-Football"
         };
-        await storeCache(cache, cacheKey, result, FIXTURES_TTL);
-      } else {
-        // Takım kimlikleri fikstür cevabından gelir; analiz için ek fixture isteği yapılmaz.
-        const homeId = url.searchParams.get("home");
-        const awayId = url.searchParams.get("away");
-        const homeName = url.searchParams.get("homeName") || "Ev sahibi";
-        const awayName = url.searchParams.get("awayName") || "Deplasman";
-        if (!homeId || !awayId || !/^\d+$/.test(homeId) || !/^\d+$/.test(awayId)) {
-          return out({ ok: false, error: "home ve away takım ID bilgileri gerekli" }, 400, cors);
-        }
-        const [homeRecent, awayRecent] = await Promise.all([
-          getTeamRecent(cache, homeId, providerFetch),
-          getTeamRecent(cache, awayId, providerFetch)
-        ]);
+        await putCache(cache, cacheKey, result, FIXTURES_TTL);
+
+      } else if (route === "/status") {
+        const body = await providerFetch("/status");
         result = {
           ok: true,
-          fixture: { id: fixtureId, home: homeName, away: awayName },
-          sampleSize: { home: homeRecent.length, away: awayRecent.length },
-          home: summarize(homeRecent, Number(homeId)),
-          away: summarize(awayRecent, Number(awayId)),
-          note: "Takımların son 10 tamamlanmış maçı. Takım verileri 24 saat önbellekte tutulur; istatistiksel özet kesin bahis önerisi değildir.",
+          account: body.response?.account || {},
+          subscription: body.response?.subscription || {},
+          requests: body.response?.requests || {},
           provider: "API-Football"
         };
-        await storeCache(cache, cacheKey, result, ANALYSIS_TTL);
+        await putCache(cache, cacheKey, result, 60);
+
+      } else {
+        // Takım başına yalnızca ilk sorguda API çağrılır; sonuç 24 saat saklanır.
+        const homeRecent = await getTeamRecent(cache, homeId, providerFetch);
+        const awayRecent = await getTeamRecent(cache, awayId, providerFetch);
+
+        const home = summarize(homeRecent, Number(homeId));
+        const away = summarize(awayRecent, Number(awayId));
+        const markets = buildMarkets(home, away);
+
+        result = {
+          ok: true,
+          fixture: {
+            id: fixture,
+            home: url.searchParams.get("homeName") || "Ev sahibi",
+            away: url.searchParams.get("awayName") || "Deplasman"
+          },
+          sampleSize: { home: home.played, away: away.played },
+          home,
+          away,
+          markets,
+          note: "Olasılıklar son 10 tamamlanmış maçın gol verilerinden oluşturulan basit istatistiksel tahminlerdir; kesin sonuç veya bahis tavsiyesi değildir.",
+          provider: "API-Football"
+        };
+        await putCache(cache, cacheKey, result, ANALYSIS_TTL);
       }
+
       return out(result, 200, cors);
+
     } catch (error) {
       const status = error.status || 502;
       const failure = {
         ok: false,
-        error: error.message || "Unable to contact football data provider",
+        error: error.message || "Veri sağlayıcısına ulaşılamadı.",
         providerErrors: error.details || {},
         responseStatus: status
       };
-      await storeCache(cache, cacheKey, failure, ERROR_TTL);
-      return out(failure, status, { ...cors, ...(status === 429 ? { "Retry-After": "60" } : {}) });
+      // Kota hatasını önbelleğe alma; bekleme süresi dolunca yeniden denenebilsin.
+      if (status !== 429) await putCache(cache, cacheKey, failure, ERROR_TTL);
+      return out(failure, status, {
+        ...cors,
+        ...(status === 429 ? { "Retry-After": "60" } : {})
+      });
     }
   }
 };
 
+function providerError(message, status, details) {
+  const error = new Error(message);
+  error.status = status;
+  error.details = details;
+  return error;
+}
 
 async function getTeamRecent(cache, teamId, providerFetch) {
-  const key = new Request("https://iddaa-ai-scanner-cache.local/team/" + teamId + "?last=10");
-  const hit = await cache.match(key);
-  if (hit) {
-    const data = await hit.json();
-    return data.fixtures || [];
-  }
-  const body = await providerFetch("/fixtures?team=" + encodeURIComponent(teamId) + "&last=10");
-  const fixtures = finished(body.response || []);
-  await storeCache(cache, key, { fixtures }, TEAM_TTL);
-  return fixtures;
+  const key = new Request("https://iddaa-ai-cache.local/team/" + teamId + "/last10");
+  const cached = await cache.match(key);
+  if (cached) return (await cached.json()).fixtures || [];
+
+  // Aynı Worker örneğinde aynı takım için eşzamanlı tekrar sorguyu önle.
+  if (inFlight.has(teamId)) return inFlight.get(teamId);
+
+  const task = (async () => {
+    const body = await providerFetch("/fixtures?team=" + encodeURIComponent(teamId) + "&last=10");
+    const fixtures = (body.response || [])
+      .filter(x => ["FT", "AET", "PEN"].includes(x.fixture?.status?.short))
+      .sort((a, b) => new Date(b.fixture.date) - new Date(a.fixture.date))
+      .slice(0, 10);
+    await putCache(cache, key, { fixtures }, TEAM_TTL);
+    return fixtures;
+  })();
+
+  inFlight.set(teamId, task);
+  try { return await task; }
+  finally { inFlight.delete(teamId); }
 }
-\nfunction finished(fixtures) {
-  return fixtures.filter(x => ["FT", "AET", "PEN"].includes(x.fixture?.status?.short))
-    .sort((a, b) => new Date(b.fixture.date) - new Date(a.fixture.date))
-    .slice(0, 10);
-}
+
 function summarize(fixtures, teamId) {
   const rows = fixtures.map(x => {
-    const isHome = x.teams?.home?.id === teamId;
-    const scored = Number(isHome ? x.goals?.home : x.goals?.away);
-    const conceded = Number(isHome ? x.goals?.away : x.goals?.home);
-    const valid = Number.isFinite(scored) && Number.isFinite(conceded);
-    return { scored, conceded, valid, result: scored > conceded ? "W" : scored < conceded ? "L" : "D" };
-  }).filter(x => x.valid);
-  const count = rows.length;
-  const sum = key => rows.reduce((a, x) => a + x[key], 0);
+    const homeSide = x.teams?.home?.id === teamId;
+    const scored = Number(homeSide ? x.goals?.home : x.goals?.away);
+    const conceded = Number(homeSide ? x.goals?.away : x.goals?.home);
+    const htHome = x.score?.halftime?.home;
+    const htAway = x.score?.halftime?.away;
+    const htScored = Number(homeSide ? htHome : htAway);
+    const htConceded = Number(homeSide ? htAway : htHome);
+    return {
+      scored, conceded,
+      htTotal: Number.isFinite(htScored) && Number.isFinite(htConceded)
+        ? htScored + htConceded : null,
+      result: scored > conceded ? "W" : scored < conceded ? "L" : "D"
+    };
+  }).filter(x => Number.isFinite(x.scored) && Number.isFinite(x.conceded));
+
+  const n = rows.length;
+  const sum = k => rows.reduce((s, x) => s + x[k], 0);
   const wins = rows.filter(x => x.result === "W").length;
   const draws = rows.filter(x => x.result === "D").length;
   const losses = rows.filter(x => x.result === "L").length;
   const btts = rows.filter(x => x.scored > 0 && x.conceded > 0).length;
-  const over25 = rows.filter(x => x.scored + x.conceded > 2).length;
-  const last5 = rows.slice(0, 5);
-  const last5Wins = last5.filter(x => x.result === "W").length;
-  const last5Draws = last5.filter(x => x.result === "D").length;
-  const last5Losses = last5.filter(x => x.result === "L").length;
+  const over15 = rows.filter(x => x.scored + x.conceded >= 2).length;
+  const over25 = rows.filter(x => x.scored + x.conceded >= 3).length;
+  const sixPlus = rows.filter(x => x.scored + x.conceded >= 6).length;
+  const htRows = rows.filter(x => x.htTotal !== null);
+  const htOver05 = htRows.filter(x => x.htTotal >= 1).length;
+  const htOver15 = htRows.filter(x => x.htTotal >= 2).length;
+
   return {
-    played: count, form: rows.map(x => x.result).join(""),
+    played: n,
+    form: rows.map(x => x.result).join(""),
     wins, draws, losses, points: wins * 3 + draws,
-    goalsFor: sum("scored"), goalsAgainst: sum("conceded"),
-    avgGoalsFor: count ? round(sum("scored") / count) : null,
-    avgGoalsAgainst: count ? round(sum("conceded") / count) : null,
-    bttsCount: btts, bttsRate: count ? round(btts / count * 100) : null,
-    over25Count: over25, over25Rate: count ? round(over25 / count * 100) : null,
-    last5: {
-      played: last5.length, form: last5.map(x => x.result).join(""),
-      wins: last5Wins, draws: last5Draws, losses: last5Losses,
-      points: last5Wins * 3 + last5Draws
+    goalsFor: sum("scored"),
+    goalsAgainst: sum("conceded"),
+    avgGoalsFor: n ? round(sum("scored") / n) : null,
+    avgGoalsAgainst: n ? round(sum("conceded") / n) : null,
+    bttsRate: n ? pct(btts, n) : null,
+    over15Rate: n ? pct(over15, n) : null,
+    over25Rate: n ? pct(over25, n) : null,
+    sixPlusRate: n ? pct(sixPlus, n) : null,
+    halftime: {
+      sample: htRows.length,
+      over05Rate: htRows.length ? pct(htOver05, htRows.length) : null,
+      over15Rate: htRows.length ? pct(htOver15, htRows.length) : null
     }
   };
 }
-function round(n) { return Math.round(n * 100) / 100; }
-async function storeCache(cache, key, data, ttl) {
+
+function buildMarkets(home, away) {
+  const hGF = home.avgGoalsFor;
+  const hGA = home.avgGoalsAgainst;
+  const aGF = away.avgGoalsFor;
+  const aGA = away.avgGoalsAgainst;
+
+  if ([hGF, hGA, aGF, aGA].some(x => x === null) ||
+      home.played < 3 || away.played < 3) {
+    return [
+      unavailable("MS 1-X-2", "Yeterli takım maçı verisi yok"),
+      unavailable("2.5 Alt / Üst", "Yeterli takım maçı verisi yok"),
+      unavailable("KG Var / Yok", "Yeterli takım maçı verisi yok"),
+      unavailable("İlk yarı", "İlk yarı verisi yetersiz"),
+      unavailable("Korner", "Korner istatistiği henüz alınmadı"),
+      unavailable("1.5 Alt / Üst", "Yeterli takım maçı verisi yok"),
+      unavailable("6+ gol", "Yeterli takım maçı verisi yok")
+    ];
+  }
+
+  const lambdaHome = clamp((hGF + aGA) / 2, 0.15, 4.5);
+  const lambdaAway = clamp((aGF + hGA) / 2, 0.15, 4.5);
+  const total = lambdaHome + lambdaAway;
+  const grid = scoreGrid(lambdaHome, lambdaAway);
+  const homeWin = grid.filter(x => x.h > x.a).reduce((s, x) => s + x.p, 0);
+  const draw = grid.filter(x => x.h === x.a).reduce((s, x) => s + x.p, 0);
+  const awayWin = Math.max(0, 1 - homeWin - draw);
+  const over15 = 1 - poisson(1, total);
+  const over25 = 1 - poisson(2, total);
+  const sixPlus = 1 - poisson(5, total);
+  const btts = (1 - Math.exp(-lambdaHome)) * (1 - Math.exp(-lambdaAway));
+
+  const htSamples = [home.halftime.sample, away.halftime.sample];
+  const ht05 = htSamples.every(x => x >= 3)
+    ? (home.halftime.over05Rate + away.halftime.over05Rate) / 200 : null;
+  const ht15 = htSamples.every(x => x >= 3)
+    ? (home.halftime.over15Rate + away.halftime.over15Rate) / 200 : null;
+
+  return [
+    market("MS 1-X-2", [
+      ["1", homeWin], ["X", draw], ["2", awayWin]
+    ]),
+    market("2.5 Alt / Üst", [["Alt 2.5", 1 - over25], ["Üst 2.5", over25]]),
+    market("KG Var / Yok", [["Var", btts], ["Yok", 1 - btts]]),
+    ht05 === null
+      ? unavailable("İlk yarı", "İlk yarı skor örneği yetersiz")
+      : market("İlk yarı", [["İY 0.5 Üst", ht05], ["İY 1.5 Üst", ht15]]),
+    unavailable("Korner", "Gerçek korner verisi için ayrı maç istatistikleri API isteği gerekir; şu an tahmin üretilmiyor"),
+    market("1.5 Alt / Üst", [["Alt 1.5", 1 - over15], ["Üst 1.5", over15]]),
+    market("6+ gol", [["6+ gol", sixPlus], ["5 veya altı", 1 - sixPlus]])
+  ];
+}
+
+function market(name, outcomes) {
+  const options = outcomes.map(([label, p]) => ({
+    label, probability: Math.round(clamp(p, 0, 1) * 100),
+    risk: p >= 0.75 ? "Daha düşük" : p >= 0.60 ? "Orta" : "Yüksek"
+  }));
+  return { name, available: true, options };
+}
+function unavailable(name, reason) {
+  return { name, available: false, reason };
+}
+function scoreGrid(lh, la) {
+  const h = poissonArray(lh, 10);
+  const a = poissonArray(la, 10);
+  const out = [];
+  for (let i = 0; i < h.length; i++) {
+    for (let j = 0; j < a.length; j++) out.push({ h: i, a: j, p: h[i] * a[j] });
+  }
+  return out;
+}
+function poissonArray(lambda, max) {
+  const values = [Math.exp(-lambda)];
+  for (let i = 1; i <= max; i++) values[i] = values[i - 1] * lambda / i;
+  return values;
+}
+function poisson(k, lambda) {
+  let sum = 0;
+  const arr = poissonArray(lambda, k);
+  for (let i = 0; i <= k; i++) sum += arr[i];
+  return sum;
+}
+function pct(a, b) { return Math.round(a / b * 100); }
+function round(x) { return Math.round(x * 100) / 100; }
+function clamp(x, min, max) { return Math.max(min, Math.min(max, x)); }
+
+async function putCache(cache, key, data, ttl) {
   await cache.put(key, new Response(JSON.stringify(data), {
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=" + ttl }
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "public, max-age=" + ttl
+    }
   }));
 }
-function out(data, status, headers = {}) {
+function out(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
+    headers: {
+      ...headers,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store"
+    }
   });
 }
