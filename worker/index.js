@@ -36,11 +36,11 @@ export default {
     const homeId = url.searchParams.get("home");
     const awayId = url.searchParams.get("away");
 
-    if (route === "/fixtures" && (!date || !/^\\d{4}-\\d{2}-\\d{2}$/.test(date))) {
+    if (route === "/fixtures" && (!date || !/^\d{4}-\\d{2}-\\d{2}$/.test(date))) {
       return out({ ok: false, error: "date parametresi YYYY-MM-DD olmalı" }, 400, cors);
     }
     if (route === "/analysis" &&
-        (!/^\\d+$/.test(fixture || "") || !/^\\d+$/.test(homeId || "") || !/^\\d+$/.test(awayId || ""))) {
+        (!/^\d+$/.test(fixture || "") || !/^\d+$/.test(homeId || "") || !/^\d+$/.test(awayId || ""))) {
       return out({ ok: false, error: "fixture, home ve away sayısal ID bilgileri gerekli" }, 400, cors);
     }
 
