@@ -136,11 +136,13 @@ export default {
       return out(result, 200, cors);
 
     } catch (error) {
-      const status = error.status || 502;
+      // TypeScript editöründe Error nesnesinin özel alanları için güvenli tip.
+      const apiError = error as Error & { status?: number; details?: Record<string, unknown> };
+      const status = apiError.status || 502;
       const failure = {
         ok: false,
-        error: error.message || "Veri sağlayıcısına ulaşılamadı.",
-        providerErrors: error.details || {},
+        error: apiError.message || "Veri sağlayıcısına ulaşılamadı.",
+        providerErrors: apiError.details || {},
         responseStatus: status
       };
       // Kota hatasını önbelleğe alma; bekleme süresi dolunca yeniden denenebilsin.
