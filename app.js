@@ -118,6 +118,27 @@ async function analyze(fixtureId) {
     state.analyses.set(id, { ok: false, error: "Analiz alınamadı: " + e.message });
   } finally { state.loading.delete(id); render(); }
 }
+async function loadMonitor() {
+  const status = $("monitorStatus");
+  const history = $("monitorHistory");
+  if (!status || !history) return;
+  status.textContent = "Arka plan kayıtları kontrol ediliyor…";
+  try {
+    const response = await fetch(api + "/monitor");
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "HTTP " + response.status);
+    status.textContent = "Arka plan takip servisi aktif · Son fikstür: " + (data.latestFixtures ? timeTR(data.latestFixtures) : "henüz yok") + " · Son oran: " + (data.latestOdds ? timeTR(data.latestOdds) : "henüz yok");
+    history.replaceChildren();
+    for (const item of (data.records || []).slice(0, 12)) {
+      const row = document.createElement("div"); row.className = "market-result";
+      const title = document.createElement("b");
+      title.textContent = item.type === "fixtures" ? "Günlük fikstür" : item.type === "odds" ? "Bahis oranları" : "Tarama hatası";
+      const detail = document.createElement("small");
+      detail.textContent = (item.date || "") + " · " + timeTR(item.at) + (item.count != null ? " · " + item.count + " kayıt" : "") + (item.error ? " · " + item.error : "");
+      row.append(title, detail); history.append(row);
+    }
+  } catch (e) { status.textContent = "Arka plan geçmişi alınamadı: " + e.message; }
+}
 async function load() {
   if (!api) { notice("API adresi yapılandırılmadı."); $("connection-label").textContent = "API yapılandırılmadı"; return; }
   const b = $("refreshBtn"); b.disabled = true; b.textContent = "Yükleniyor…"; notice("Gerçek fikstür verisi alınıyor…");
@@ -150,5 +171,5 @@ document.querySelectorAll(".filter").forEach(b => b.addEventListener("click", ()
   document.querySelectorAll(".filter").forEach(x => x.classList.toggle("active", x === b));
   state.filter = b.dataset.filter; render();
 }));
-if (api) load();
+if (api) { load(); loadMonitor(); }
 })();
