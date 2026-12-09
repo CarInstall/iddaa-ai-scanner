@@ -47,6 +47,21 @@ export default {
       return out({ ok: true, service: "iddaa-ai-scanner-api", apiKeyConfigured: Boolean(env.API_FOOTBALL_KEY) }, 200, cors);
     }
 
+    if (url.pathname === "/nesine/probe") {
+      const matchId = url.searchParams.get("match") || "2869591";
+      if (!/^\d+$/.test(matchId)) return out({ ok: false, error: "match sayısal olmalı" }, 400, cors);
+      try {
+        const pageUrl = "https://istatistik.nesine.com/p1/" + matchId;
+        const response = await fetch(pageUrl, { headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html" } });
+        const html = await response.text();
+        const scripts = [...html.matchAll(/<script[^>]+src=["\']([^"\']+)["\']/gi)].map(x => x[1]);
+        const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || "";
+        const sections = ["Puan Durumu", "Aralarındaki Son Karşılaşmalar", "Son 6 Maç Formu", "Sezonsal Takım İstatistikleri", "Maçlara Göre İddaa İstatistikleri", "Sakat & Cezalı Listesi"];
+        return out({ ok: response.ok, source: "Nesine İstatistik", url: pageUrl, httpStatus: response.status, contentType: response.headers.get("content-type"), htmlBytes: html.length, title: title.replace(/<[^>]+>/g, "").trim(), visibleSections: sections.filter(x => html.includes(x)), scriptUrls: scripts, hasEmbeddedJson: /__NEXT_DATA__|application\/ld\+json|__INITIAL_STATE__/.test(html), note: "Bu uç nokta yalnızca herkese açık maç istatistik sayfasının HTML erişimini doğrular; takım verileri HTML içinde yoksa sonraki adım sayfanın kullandığı herkese açık veri çağrılarını tespit etmektir." }, response.ok ? 200 : 502, cors);
+      } catch (error) {
+        return out({ ok: false, source: "Nesine İstatistik", error: error.message || "Nesine sayfasına erişilemedi" }, 502, cors);
+      }
+    }
     if (url.pathname === "/monitor") {
       if (!env.SCANNER_STORE) return out({ ok: false, error: "Arka plan kayıt deposu yapılandırılmadı" }, 503, cors);
       const store = env.SCANNER_STORE.get(env.SCANNER_STORE.idFromName("global"));
