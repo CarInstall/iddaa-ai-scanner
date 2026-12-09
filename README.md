@@ -15,6 +15,8 @@ Vercel'de bu depoyu import edin. Framework Preset: **Other**, Root Directory: **
 ## Cloudflare Worker
 Cloudflare'da bir Worker oluşturun ve `worker/index.js` içeriğini Worker kodu olarak yayınlayın. Wrangler ile dağıtım için `wrangler.toml` dosyası da eklidir.
 Worker Settings > Variables and Secrets bölümüne `API_FOOTBALL_KEY` adlı secret ekleyin. API anahtarını frontend'e veya GitHub'a yazmayın.
+
+API-Football zamanlanmış cron taraması varsayılan olarak kapalıdır; kota tüketmemesi için yalnızca `ENABLE_API_FOOTBALL_CRON=true` değişkeni açıkça tanımlanırsa çalışır. Nesine birincil kaynak entegrasyonu henüz doğrulanmadığı için bu sürüm Nesine'den otomatik fikstür/oran çektiğini iddia etmez. `/nesine/probe` yalnızca herkese açık HTML erişimini teşhis eder; gerçek veri akışı değildir.
 Worker adresinin `/health` yolunda `ok: true` ve `apiKeyConfigured: true` görünmelidir.
 
 ## Ön yüzü Worker'a bağlama
