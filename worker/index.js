@@ -7,7 +7,9 @@ const inFlight = new Map();
 
 export default {
   async scheduled(controller, env, ctx) {
-    if (!env.API_FOOTBALL_KEY || !env.SCANNER_STORE) return;
+    // API-Football otomatik taraması varsayılan olarak kapalıdır. Nesine birincil kaynak
+    // olarak doğrulanana kadar cron istekleri kota tüketmesin. Gerekirse secret/var ile açılır.
+    if (env.ENABLE_API_FOOTBALL_CRON !== "true" || !env.API_FOOTBALL_KEY || !env.SCANNER_STORE) return;
     const now = new Date(controller.scheduledTime || Date.now());
     const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
     const store = env.SCANNER_STORE.get(env.SCANNER_STORE.idFromName('global'));
