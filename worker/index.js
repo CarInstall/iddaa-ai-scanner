@@ -55,21 +55,32 @@ export default {
       if (!["stats", "bulletin"].includes(source)) return out({ ok: false, error: "source stats veya bulletin olmalı" }, 400, cors);
       if (source === "stats" && !/^\d+$/.test(matchId)) return out({ ok: false, error: "match sayısal olmalı" }, 400, cors);
       try {
-        const pageUrl = source === "bulletin" ? "https://www.nesine.com/home" : "https://istatistik.nesine.com/p1/" + matchId;
+        const pageUrl = source === "bulletin" ? "https://www.nesine.com/" : "https://istatistik.nesine.com/p1/" + matchId;
         const response = await fetch(pageUrl, { headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html" } });
         const html = await response.text();
         const scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map(x => x[1]);
-        // Dinamik istatistik çağrılarını anlamak için ilgili herkese açık CDN dosyalarını inceleriz.
+        // Yalnızca sayfanın kendisinin yüklediği herkese açık JS dosyalarını inceleriz.
+        // Amaç, gerçek veri çağrısının adresini ve çağrı biçimini bulmaktır; tahmini endpoint çağrısı yapmayız.
         const scriptInsights = [];
-        const relevantScripts = scripts.filter(src => /(?:h2hfootball|broadageCore)\.min\.js/i.test(src)).slice(0, 2);
+        const isBulletin = source === "bulletin";
+        const relevantScripts = scripts.filter(src => isBulletin
+          ? /(?:react-app-loader|NesineAllJS|BetListAll|CCAll|CSAll)\.min\.js/i.test(src)
+          : /(?:h2hfootball|broadageCore)\.min\.js/i.test(src)
+        ).slice(0, isBulletin ? 5 : 2);
         for (const src of relevantScripts) {
           try {
             const absolute = new URL(src, pageUrl);
             if (absolute.hostname !== "cdnsc.nesine.com") continue;
             const jsResponse = await fetch(absolute.toString(), { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/javascript,*/*" } });
-            const js = (await jsResponse.text()).slice(0, 700000);
-            const candidates = [...new Set(js.split(/["']/).filter(part => /^(https?:\/\/|\/(api|ajax|data|match|matches|team|teams|h2h|standing|statistics))/.test(part)))].slice(0, 80);
-            scriptInsights.push({ file: absolute.pathname.split("/").pop(), httpStatus: jsResponse.status, bytesInspected: js.length, candidates });
+            const js = (await jsResponse.text()).slice(0, 900000);
+            const urls = [...new Set((js.match(/https?:\\?\/\\?\/[^"'\\s<>]+/g) || []).map(x => x.replace(/\\\\\//g, "/").slice(0, 300)))].slice(0, 40);
+            const paths = [...new Set((js.match(/["'`](\\/(?:api|ajax|data|bulletin|bulten|match|matches|fixture|fixtures|event|events|odds|coupon|bet|statistics|statistic|h2h|standing|team|teams)[^"'`\\s]{0,180})["'`]/gi) || []).map(x => x.slice(1, -1)))].slice(0, 60);
+            const keywordSnippets = [];
+            for (const keyword of ["fetch(", "$.ajax", "$.get", "axios", "XMLHttpRequest", "bulten", "bulletin", "odds", "matchId", "api/"]) {
+              const at = js.toLowerCase().indexOf(keyword.toLowerCase());
+              if (at >= 0) keywordSnippets.push({ keyword, snippet: js.slice(Math.max(0, at - 180), Math.min(js.length, at + 420)) });
+            }
+            scriptInsights.push({ file: absolute.pathname.split("/").pop(), httpStatus: jsResponse.status, bytesInspected: js.length, urls, paths, keywordSnippets });
           } catch (e) {
             scriptInsights.push({ file: src, error: String(e.message || e) });
           }
