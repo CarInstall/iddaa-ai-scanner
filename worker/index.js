@@ -68,7 +68,7 @@ export default {
             if (absolute.hostname !== "cdnsc.nesine.com") continue;
             const jsResponse = await fetch(absolute.toString(), { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/javascript,*/*" } });
             const js = (await jsResponse.text()).slice(0, 700000);
-            const candidates = [...new Set((js.match(/(?:https?:\\/\\/[^"'\\s]+|\\/(?:api|ajax|data|match|matches|team|teams|h2h|standing|statistics)[^"'\\s]*)/gi) || []))].slice(0, 80);
+            const candidates = [...new Set(js.split(/["']/).filter(part => /^(https?:\/\/|\/(api|ajax|data|match|matches|team|teams|h2h|standing|statistics))/.test(part)))].slice(0, 80);
             scriptInsights.push({ file: absolute.pathname.split("/").pop(), httpStatus: jsResponse.status, bytesInspected: js.length, candidates });
           } catch (e) {
             scriptInsights.push({ file: src, error: String(e.message || e) });
