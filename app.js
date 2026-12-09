@@ -47,7 +47,7 @@ function render() {
 function makeAnalysis(data) {
   const box = document.createElement("div"); box.className = "analysis-result";
   if (!data?.ok) { box.textContent = data?.error || "Analiz alınamadı."; return box; }
-  const title = document.createElement("strong"); title.textContent = "Son 10 tamamlanmış maç – takım formu";
+  const title = document.createElement("strong"); title.textContent = "Son 10 tamamlanmış maç – takım formu · " + (data.provider || "Veri kaynağı belirtilmedi");
   const grid = document.createElement("div"); grid.className = "analysis-grid";
   for (const [label, item, teamName] of [
     ["Ev sahibi", data.home, data.fixture.home],
@@ -141,7 +141,7 @@ async function loadMonitor() {
 }
 async function load() {
   if (!api) { notice("API adresi yapılandırılmadı."); $("connection-label").textContent = "API yapılandırılmadı"; return; }
-  const b = $("refreshBtn"); b.disabled = true; b.textContent = "Yükleniyor…"; notice("Gerçek fikstür verisi alınıyor…");
+  const b = $("refreshBtn"); b.disabled = true; b.textContent = "Yükleniyor…"; notice("Nesine birincil kaynağına erişim kontrolü yapılamıyor; API-Football yedek kaynağından fikstür alınıyor…");
   try {
     const r = await fetch(api + "/fixtures?date=" + encodeURIComponent($("matchDate").value));
     const data = await r.json();
@@ -151,12 +151,12 @@ async function load() {
     $("matchCount").textContent = state.matches.length;
     $("leagueCount").textContent = state.matches.filter(x => !europe(x)).length;
     $("europeCount").textContent = state.matches.filter(europe).length;
-    $("dataStatus").textContent = (data.results ?? state.matches.length) + " kayıt · API-Football";
-    $("connection-label").textContent = "Veri bağlantısı aktif";
-    notice(state.matches.length ? "Gerçek fikstür alındı. Analiz için maç kartındaki düğmeyi kullanın." : "Kaynak bu tarih için maç döndürmedi.");
+    $("dataStatus").textContent = (data.results ?? state.matches.length) + " kayıt · " + (data.provider || "Yedek kaynak");
+    $("connection-label").textContent = "Yedek veri bağlantısı aktif";
+    notice(state.matches.length ? "Nesine bültenine Worker üzerinden bölge kısıtlaması nedeniyle erişilemiyor. Fikstür API-Football yedek kaynağından alındı. Analiz için maç kartındaki düğmeyi kullanın." : "API-Football yedek kaynağı bu tarih için maç döndürmedi.");
     render();
   } catch (e) {
-    notice("Veri alınamadı: " + e.message);
+    notice("Yedek kaynak da veri sağlayamadı: " + e.message + ". API_FOOTBALL_KEY secret ve API-Football hesap kotasını kontrol edin.");
     $("connection-label").textContent = /dakikalık istek|too many requests|rate limit/i.test(e.message) ? "API istek limiti dolu" : "API bağlantı hatası";
   } finally { b.disabled = false; b.textContent = "Maçları getir"; }
 }
