@@ -223,7 +223,7 @@ async function getTeamRecent(cache, teamId, providerFetch) {
     const body = await providerFetch("/fixtures?team=" + encodeURIComponent(teamId) + "&last=10");
     const fixtures = (body.response || [])
       .filter(x => ["FT", "AET", "PEN"].includes(x.fixture?.status?.short))
-      .sort((a, b) => new Date(b.fixture.date) - new Date(a.fixture.date))
+      .sort((a, b) => new Date(b.fixture.date).getTime() - new Date(a.fixture.date).getTime())
       .slice(0, 10);
     await putCache(cache, key, { fixtures }, TEAM_TTL);
     return fixtures;
