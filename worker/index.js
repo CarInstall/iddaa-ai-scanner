@@ -59,28 +59,60 @@ export default {
         const response = await fetch(pageUrl, { headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html" } });
         const html = await response.text();
         const scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map(x => x[1]);
-        // Yalnızca sayfanın kendisinin yüklediği herkese açık JS dosyalarını inceleriz.
-        // Amaç, gerçek veri çağrısının adresini ve çağrı biçimini bulmaktır; tahmini endpoint çağrısı yapmayız.
+        // Sayfanın kendisinin yüklediği herkese açık JS dosyalarını sınırlı şekilde inceleriz.
         const scriptInsights = [];
         const isBulletin = source === "bulletin";
-        const relevantScripts = scripts.filter(src => isBulletin
-          ? /(?:react-app-loader|NesineAllJS|BetListAll|CCAll|CSAll)\.min\.js/i.test(src)
-          : /(?:h2hfootball|broadageCore)\.min\.js/i.test(src)
-        ).slice(0, isBulletin ? 5 : 2);
+        const relevantScripts = scripts.filter(src => {
+          if (isBulletin) {
+            return /react-app-loader|NesineAllJS|BetListAll|CCAll|CSAll/i.test(src);
+          }
+          return /h2hfootball|broadageCore/i.test(src);
+        }).slice(0, isBulletin ? 5 : 2);
+
         for (const src of relevantScripts) {
           try {
             const absolute = new URL(src, pageUrl);
             if (absolute.hostname !== "cdnsc.nesine.com") continue;
-            const jsResponse = await fetch(absolute.toString(), { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/javascript,*/*" } });
+
+            const jsResponse = await fetch(absolute.toString(), {
+              headers: {
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "application/javascript,*/*"
+              }
+            });
             const js = (await jsResponse.text()).slice(0, 900000);
-            const urls = [...new Set((js.match(/https?:\\?\/\\?\/[^"'\\s<>]+/g) || []).map(x => x.replace(/\\\\\//g, "/").slice(0, 300)))].slice(0, 40);
-            const paths = [...new Set((js.match(/["'`](\\/(?:api|ajax|data|bulletin|bulten|match|matches|fixture|fixtures|event|events|odds|coupon|bet|statistics|statistic|h2h|standing|team|teams)[^"'`\\s]{0,180})["'`]/gi) || []).map(x => x.slice(1, -1)))].slice(0, 60);
+
+            // Basit desenler kullanılır; karmaşık kaçışlı regex Cloudflare editöründe hata çıkarabiliyor.
+            const foundUrls = js.match(/https:\/\/[^\s"'<>]+/g) || [];
+            const urls = [...new Set(foundUrls)].slice(0, 40);
+
+            const quotedPaths = js.match(/["']\/[^"']{1,180}["']/g) || [];
+            const paths = [...new Set(
+              quotedPaths
+                .map(value => value.slice(1, -1))
+                .filter(value => /api|ajax|data|bulletin|bulten|match|fixture|event|odds|coupon|bet|statistic|h2h|standing|team/i.test(value))
+            )].slice(0, 60);
+
             const keywordSnippets = [];
-            for (const keyword of ["fetch(", "$.ajax", "$.get", "axios", "XMLHttpRequest", "bulten", "bulletin", "odds", "matchId", "api/"]) {
+            const keywords = ["fetch(", "$.ajax", "$.get", "axios", "XMLHttpRequest", "bulten", "bulletin", "odds", "matchId", "api/"];
+            for (const keyword of keywords) {
               const at = js.toLowerCase().indexOf(keyword.toLowerCase());
-              if (at >= 0) keywordSnippets.push({ keyword, snippet: js.slice(Math.max(0, at - 180), Math.min(js.length, at + 420)) });
+              if (at >= 0) {
+                keywordSnippets.push({
+                  keyword,
+                  snippet: js.slice(Math.max(0, at - 180), Math.min(js.length, at + 420))
+                });
+              }
             }
-            scriptInsights.push({ file: absolute.pathname.split("/").pop(), httpStatus: jsResponse.status, bytesInspected: js.length, urls, paths, keywordSnippets });
+
+            scriptInsights.push({
+              file: absolute.pathname.split("/").pop(),
+              httpStatus: jsResponse.status,
+              bytesInspected: js.length,
+              urls,
+              paths,
+              keywordSnippets
+            });
           } catch (e) {
             scriptInsights.push({ file: src, error: String(e.message || e) });
           }
